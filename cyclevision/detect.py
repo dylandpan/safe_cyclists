@@ -18,6 +18,10 @@ from .config import COCO_TO_VEHICLE, DEFAULT_IMGSZ, MODELS_DIR, VEHICLE_CLASSES,
 
 @dataclass
 class Detection:
+    """One detected vehicle in frame pixels, with its class, confidence and (when tracking) a ByteTrack ID.
+
+    `extra` carries per-frame annotations added later in the pipeline (plate box, plate text, colour).
+    """
     box: tuple[float, float, float, float]  # x1, y1, x2, y2 in frame pixels
     cls: str
     conf: float
@@ -26,14 +30,21 @@ class Detection:
 
     @property
     def w(self) -> float:
+        """Box width in pixels."""
         return self.box[2] - self.box[0]
 
     @property
     def h(self) -> float:
+        """Box height in pixels."""
         return self.box[3] - self.box[1]
 
 
 class VehicleDetector:
+    """YOLOv8 vehicle detector that returns our five classes, with optional ByteTrack tracking.
+
+    With no weights given it loads models/vehicle_yolov8s_bdd.pt, or falls back to COCO YOLOv8s.
+    A COCO model (80 classes) is detected automatically and its class ids are mapped to ours.
+    """
     def __init__(self, weights: str | Path | None = None, imgsz: int = DEFAULT_IMGSZ,
                  conf: float = 0.3, device: str | None = None):
         from ultralytics import YOLO
@@ -71,6 +82,7 @@ class VehicleDetector:
         return out
 
     def detect(self, frame: np.ndarray) -> list[Detection]:
+        """Detect vehicles in one image (no tracking); used for still images."""
         r = self.model.predict(frame, imgsz=self.imgsz, conf=self.conf, classes=self.classes,
                                device=self.device, verbose=False)[0]
         return self._parse(r)

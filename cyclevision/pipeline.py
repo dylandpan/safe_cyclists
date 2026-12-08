@@ -20,11 +20,13 @@ from .plates import PlateDetector, sharpness
 from .video_io import VideoWriter
 from .warn import TrackState, WarningModel
 
+PLATE_PAD_X, PLATE_PAD_Y = 0.05, 0.15  # plate-search margin, as a fraction of the vehicle box
 RISK_BGR = {"low": (80, 200, 80), "medium": (0, 190, 255), "high": (40, 40, 230)}
 
 
 @dataclass
 class PipelineConfig:
+    """All pipeline settings. The defaults are the values used for every result in the report."""
     vehicle_weights: str | None = None
     plate_weights: str | None = None
     distance_model: str | None = "default"
@@ -45,6 +47,9 @@ class PipelineConfig:
 
 
 class Pipeline:
+    """End-to-end pipeline. Build once (models load in the constructor), then call
+    process_video() or process_image() as often as needed.
+    """
     def __init__(self, cfg: PipelineConfig | None = None):
         self.cfg = cfg = cfg or PipelineConfig()
         self.detector = VehicleDetector(cfg.vehicle_weights, imgsz=cfg.imgsz, conf=cfg.conf, device=cfg.device)
@@ -75,7 +80,10 @@ class Pipeline:
         """
         x1, y1, x2, y2 = (int(round(c)) for c in det.box)
         H, W = frame.shape[:2]
-        crop = frame[max(0, y1):min(H, y2), max(0, x1):min(W, x2)]
+        # Pad the search crop: vehicle boxes often stop at the bumper and cut the plate in half.
+        px, py = int(PLATE_PAD_X * (x2 - x1)), int(PLATE_PAD_Y * (y2 - y1))
+        x1, y1, x2, y2 = max(0, x1 - px), max(0, y1 - py), min(W, x2 + px), min(H, y2 + py)
+        crop = frame[y1:y2, x1:x2]
         found = self.plates.detect(crop)
         if found is None:
             return None
@@ -94,6 +102,12 @@ class Pipeline:
     # ------------------------------------------------------------------
     def process_video(self, src: str | Path, out_dir: str | Path,
                       progress: Callable[[float, str], None] | None = None) -> dict:
+        """Run the full pipeline on a video and write results to `out_dir`.
+
+        Writes the annotated video, frames.json (per-frame tracks), summary.json and an incidents/
+        folder. `progress(fraction, message)` is called after each processed frame.
+        Returns the summary dict (also saved as summary.json).
+        """
         cfg = self.cfg
         out_dir = Path(out_dir)
         out_dir.mkdir(parents=True, exist_ok=True)
@@ -192,7 +206,7 @@ class Pipeline:
             "source": str(src), "frames_processed": proc, "seconds": round(elapsed, 1),
             "fps_processing": round(proc / max(elapsed, 1e-6), 2), "resolution": [W, H],
             "focal_px": round(cam.focal_px, 1), "distance_method": est.method,
-            "plate_method": self.plates.method, "detector": self.detector.weights,
+            "plate_method": self.plates.method, "detector": Path(self.detector.weights).name,
             "annotated_video": str(out_video), "incidents": incidents,
             "config": asdict(cfg),
         }
@@ -204,6 +218,11 @@ class Pipeline:
 
     # ------------------------------------------------------------------
     def process_image(self, img: np.ndarray) -> tuple[np.ndarray, list[dict]]:
+        """Run detection, distance, plate reading and colour on one image.
+
+        A single image has no motion, so risk comes from the distance band alone.
+        Returns the annotated image and one dict per detected vehicle.
+        """
         H, W = img.shape[:2]
         cam = self._camera(W, H)
         est = self._estimator(cam)
@@ -254,9 +273,10 @@ def box_reliable(box, W: int, H: int, cls: str | None = None, min_h_1080: float 
 
 
 def draw(frame: np.ndarray, dets: list[Detection], states: list[TrackState], t: float | None) -> np.ndarray:
+    """Draw boxes, labels, the distance strip and the warning banner on a copy of the frame."""
     vis = frame.copy()
     H, W = vis.shape[:2]
-    s = H / 1080
+    s = max(H, 540) / 1080  # text scale; floored so labels stay legible on small images
     th = max(1, int(round(2 * s)))
     fs = 0.7 * s
     for d, st in zip(dets, states):
@@ -279,7 +299,10 @@ def draw(frame: np.ndarray, dets: list[Detection], states: list[TrackState], t: 
             _label(vis, sub, (x1, y2 + int(26 * s)), (60, 60, 60), fs * 0.9, th)
     _radar_strip(vis, states, s)
     worst = max((st.risk for st in states), key=lambda r: {"low": 0, "medium": 1, "high": 2}[r], default=None)
-    banner = {"high": "VEHICLE CLOSING FAST", "medium": "VEHICLE APPROACHING"}.get(worst)
+    if t is None:  # still image: no motion, risk comes from distance alone
+        banner = {"high": "VEHICLE VERY CLOSE", "medium": "VEHICLE NEAR"}.get(worst)
+    else:
+        banner = {"high": "VEHICLE CLOSING FAST", "medium": "VEHICLE APPROACHING"}.get(worst)
     if banner:
         (tw, tht), _ = cv2.getTextSize(banner, cv2.FONT_HERSHEY_SIMPLEX, 1.1 * s, th + 1)
         cv2.rectangle(vis, (W // 2 - tw // 2 - 14, 10), (W // 2 + tw // 2 + 14, 24 + tht), RISK_BGR[worst], -1)

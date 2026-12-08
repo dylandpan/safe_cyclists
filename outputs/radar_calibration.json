@@ -24,7 +24,7 @@
       "mean_radar_closing_mps": 4.652051282051283
     }
   },
-  "detector": "/home/zongwang/Documents/5530/final_project/models/vehicle_yolov8s_bdd.pt",
+  "detector": "vehicle_yolov8s_bdd.pt",
   "scale_all": 3.2680996983081467,
   "focal_px_1080p": 1310.1691404211592,
   "implied_hfov_deg": 72.46269023496203

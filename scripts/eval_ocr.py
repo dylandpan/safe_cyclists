@@ -24,6 +24,7 @@ from cyclevision.metrics import ocr_scores  # noqa: E402
 
 
 def export(srcs: list[str], crops: Path):
+    """Copy every *_plate.jpg from pipeline incident folders into `crops` and write a blank labels CSV."""
     crops.mkdir(parents=True, exist_ok=True)
     rows = []
     for s in srcs:
@@ -39,6 +40,7 @@ def export(srcs: list[str], crops: Path):
 
 
 def main():
+    """Score each OCR engine on the labelled crops and merge the results into ocr_comparison.csv."""
     ap = argparse.ArgumentParser()
     ap.add_argument("--crops", required=True)
     ap.add_argument("--labels")

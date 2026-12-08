@@ -27,6 +27,7 @@ from varia_overlay import load_csv  # noqa: E402
 
 
 def tracked_boxes(video, det):
+    """Run detection + tracking once over a video and cache the per-frame boxes as JSON."""
     cache = ROOT / "outputs" / "box_cache" / f"{Path(video).stem}_{Path(det.weights).stem}.json"
     if cache.exists():
         return json.loads(cache.read_text())
@@ -48,6 +49,7 @@ def tracked_boxes(video, det):
 
 
 def replay(data, est):
+    """Feed cached boxes through one distance estimator and the warning model; return per-frame closing speeds."""
     W, H = data["W"], data["H"]
     warn = WarningModel()
     out = []
@@ -59,6 +61,7 @@ def replay(data, est):
 
 
 def score(radar, vision):
+    """Pair each radar sample with the fastest-closing vision track at that time; return MAE, bias and miss count."""
     ts = np.array([t for t, _ in vision])
     err, miss = [], 0
     for r in radar:
@@ -76,6 +79,7 @@ def score(radar, vision):
 
 
 def main():
+    """Score pinhole, full GBR and size-only GBR closing speeds against the radar for each video."""
     ap = argparse.ArgumentParser()
     ap.add_argument("videos", nargs="+")
     ap.add_argument("--weights")

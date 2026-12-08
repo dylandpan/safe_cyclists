@@ -1,0 +1,344 @@
+\documentclass[conference,letterpaper]{IEEEtran}
+\usepackage{cite}
+\usepackage{amsmath}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta}
+\usepackage[hidelinks]{hyperref}
+\usepackage{url}
+
+\begin{document}
+
+\title{A Vision-Only Rear Safety Light for Cyclists:\\Detecting, Ranging and Recording Approaching Vehicles}
+
+\author{\IEEEauthorblockN{Zongwang Wang}
+\IEEEauthorblockA{Khoury College of Computer Sciences\\Northeastern University}
+\and
+\IEEEauthorblockN{Deng Pan}
+\IEEEauthorblockA{Khoury College of Computer Sciences\\Northeastern University}}
+
+\maketitle
+
+\begin{abstract}
+Rear radar lights like the Garmin Varia warn cyclists when a vehicle is coming up from behind, but they need a radar and they do not tell you afterwards who passed. We wanted to see how much of this a plain rear camera can do on its own. We built a pipeline that detects and tracks vehicles in rear-camera video, estimates how far away each one is, turns that into a closing speed and a low/medium/high warning, and saves an incident record with the plate number and a short clip for close or fast passes. We tested everything on real Varia RCT715 footage. Conveniently, the Varia prints its own radar readings into the video, which gave us a ground truth to compare against and a way to calibrate the camera. Most of the work turned out to be design problems rather than model training: the lens spec gave distances that were three times too short, parked cars set off most of our early alarms, and the distance model that won on its benchmark was the worst one on the bike. This report walks through how we designed the system, what went wrong, and how we fixed it. The final system runs at 7--16~fps on a 4~GB laptop GPU, matches the radar's closing speed to within 1.6~m/s in daylight, reads most UK plates it captures, and raises high-risk alarms only for vehicles that were really approaching. Night driving is still its weak spot.
+\end{abstract}
+
+\section{Introduction}
+
+Getting hit from behind is one of the scariest things for a cyclist, because you never see it coming. Products like the Garmin Varia RCT715~\cite{varia} put a small radar in the rear light that spots vehicles behind you and beeps on your bike computer. The RCT715 also records video, but the video is only a recording: nothing analyses it, and after a close pass you have to scrub through the footage yourself to find the car.
+
+Our goal was to replace the radar with computer vision on the camera alone. Given 16:9 rear-camera video (or a single image), the system should:
+\begin{itemize}
+\item detect and track the vehicles behind the rider;
+\item estimate how far away each one is and how fast it is closing in;
+\item show a low/medium/high warning; and
+\item for close or fast passes, save evidence: a snapshot, the plate text, the colour and a short clip.
+\end{itemize}
+A camera is cheap and can read plates, which a radar cannot, but judging distance from one camera is much harder. We tested on footage from a real Varia RCT715, which prints the radar's speed readings into the video, so we could check vision against radar on exactly the same frames.
+
+The closest prior work is on single-camera range estimation for driver assistance, e.g.\ Stein et al.~\cite{stein2003}, who estimate a car's range and range rate from one forward camera and show how the error grows with distance. Our setting differs in that the camera is low, wide-angle, bouncing on a bike, and looking backwards. We did not build any new networks. We combined off-the-shelf parts (YOLOv8~\cite{yolov8}, ByteTrack~\cite{bytetrack}, PP-OCR~\cite{ppocr}) with public datasets (BDD100K~\cite{bdd100k}, KITTI~\cite{kitti}), and most of our effort went into the design decisions around them.
+
+Section~\ref{sec:method} describes how the system works and why we built it that way. Section~\ref{sec:problems} covers the problems we ran into and how we changed the design. Section~\ref{sec:results} gives the results and their limitations, and Section~\ref{sec:conclusion} wraps up.
+
+\section{System Design and Implementation}\label{sec:method}
+
+\begin{figure*}[t]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[font=\footnotesize,
+  b/.style={draw, rounded corners=2pt, align=center, fill=gray!8, minimum height=9mm, text width=20mm, inner sep=2pt},
+  a/.style={-{Latex[length=2mm]}, thick}]
+\node[b] (in)   at (0,0)    {video frame\\(16:9)};
+\node[b] (det)  at (2.75,0) {vehicle detector\\YOLOv8s (BDD100K)};
+\node[b] (trk)  at (5.5,0)  {tracker\\ByteTrack IDs};
+\node[b] (dist) at (8.25,0) {distance\\(learned / pinhole)};
+\node[b] (gate) at (11,0)   {box check\\edge, size, shape};
+\node[b] (spd)  at (13.75,0) {closing speed,\\time-to-pass};
+\node[b] (risk) at (16.5,0) {risk level\\+ overlay};
+\node[b] (crop) at (5.5,-1.8)  {near vehicle crop\\+ colour};
+\node[b] (pl)   at (8.25,-1.8) {plate detector\\YOLOv8n};
+\node[b] (ocr)  at (11,-1.8)   {OCR (RapidOCR)\\+ UK format fix};
+\node[b] (best) at (13.75,-1.8) {best read\\per vehicle};
+\node[b] (inc)  at (16.5,-1.8) {incident record\\JSON, crops, clip};
+\draw[a] (in) -- (det);
+\draw[a] (det) -- (trk);
+\draw[a] (trk) -- (dist);
+\draw[a] (dist) -- (gate);
+\draw[a] (gate) -- (spd);
+\draw[a] (spd) -- (risk);
+\draw[a] (trk) -- (crop);
+\draw[a] (crop) -- (pl);
+\draw[a] (pl) -- (ocr);
+\draw[a] (ocr) -- (best);
+\draw[a] (best) -- (inc);
+\draw[a] (risk) -- (inc);
+\end{tikzpicture}}
+\caption{System overview. The top row runs on every frame. The bottom row runs only on vehicles that are close and big enough to have a readable plate, every 3rd frame. A vehicle becomes an incident if it reaches high risk or its plate is read.}
+\label{fig:pipeline}
+\end{figure*}
+
+\subsection{What the system has to produce}
+
+For each vehicle in each frame we want a box, a class (car, truck, bus, motorcycle or bicycle), a track ID, a distance in metres, a \emph{closing speed} (how fast the distance is shrinking; positive means the vehicle is coming closer), and a \emph{time-to-pass}, which is simply distance divided by closing speed. From those we assign a risk level. We define an \emph{incident} as a vehicle that reaches high risk or whose plate we read. Its record contains the class, colour, closest distance, top closing speed, plate text and crop, a snapshot and, for high-risk ones, a clip from 5~s before to 3~s after the alarm. Fig.~\ref{fig:pipeline} shows how the parts fit together.
+
+\subsection{Early design choices}
+
+\textbf{Keep the Varia's 16:9 frame everywhere.} The Varia records 1920$\times$1080 or 1280$\times$720. Squashing that into the usual 640$\times$640 square would waste a third of the pixels on padding and distort the training data. BDD100K dashcam images happen to be 1280$\times$720 as well, so we resized them to 640$\times$360 for training and run inference on a 640$\times$384 rectangle.
+
+\textbf{Upload, process, show instead of live.} Our laptop has a 4~GB Quadro P1000. We decided early that the demo would let the user upload a clip or image, process it, and then show the annotated result plus the incident list, using a small Gradio app and a command-line tool. That freed us from hard real-time limits, although we still kept an eye on speed.
+
+\textbf{Train locally, not on Colab.} We originally planned to train on Colab, but sessions kept timing out, so we trained on the laptop instead, with small batches and resumable runs. That meant short schedules: 15 epochs for the vehicle detector and 30 for the plate detector.
+
+\textbf{Use the radar as ground truth.} The Varia prints rider speed and the radar's vehicle speed into a status bar at the bottom of each frame. We read that bar with OCR every 10 frames, and the radar closing speed is the vehicle speed minus the rider speed. This turned into the most useful tool of the project: it let us calibrate the camera and measure our closing-speed error on real rides.
+
+\subsection{Data}
+
+Table~\ref{tab:data} lists what we used. For the detector we wanted BDD100K's 70K training images, but the official labels would not download for us. Instead we used the 10K official validation images, which are public and fully labelled, and re-split them 6,000/1,000/3,000. The plate data is a public Roboflow set~\cite{plates}. It mixes street photos with many frames from fixed garage cameras, and most of its plates are not UK plates. For the distance model we only need KITTI's 3D labels (each box comes with the true distance), not the images. We also labelled the text of 100 plate crops ourselves for the OCR comparison. The test set is three 30~s Varia clips: Staines (day, business park, 1080p), Windsor (day, a street lined with parked cars, 720p) and Datchet (night, 1080p). Windsor's overlay has no radar vehicle readings. Every random split uses seed 0.
+
+\begin{table}[t]
+\caption{Data we used}
+\label{tab:data}
+\centering\footnotesize
+\setlength{\tabcolsep}{3pt}
+\resizebox{\linewidth}{!}{\begin{tabular}{@{}lll@{}}
+\toprule
+Dataset & Used for & Size (train / val / test)\\
+\midrule
+BDD100K val set, re-split & vehicle detector & 6,000 / 1,000 / 3,000 images\\
+Roboflow plates & plate detector & 6,176 / 1,323 / 1,324 images\\
+KITTI 3D labels & distance model & 15,645 / 3,522 / 3,406 boxes\\
+Our plate-text labels & OCR comparison & 97 readable crops\\
+Varia RCT715 clips & end-to-end test & 3 clips $\times$ 900 frames\\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\subsection{Detecting and tracking vehicles}
+
+Our baseline is YOLOv8s pre-trained on COCO~\cite{coco}, with COCO's car, truck, bus, motorcycle and bicycle classes kept. We fine-tuned it on our BDD100K split for 15 epochs (batch 8, image size 640, AdamW with the learning rate Ultralytics picks automatically, cosine schedule, mosaic augmentation turned off for the last 3 epochs) in about 3.3 hours. We detect at confidence 0.3 and track with ByteTrack. We raised ByteTrack's buffer to 60 frames (2~s), because with the default a car that was briefly hidden or washed out by glare came back with a new ID.
+
+\subsection{Estimating distance}
+
+The simplest estimate is the pinhole rule: distance $\approx$ focal length $\times$ real height / box height, using a typical height for each class (1.5~m for a car). It is easy, but real heights vary a lot and boxes are often cut off, so we also trained a learned model. It is a gradient-boosted tree regressor (scikit-learn; 600 trees of depth 5, picked on the KITTI validation split) that takes the box height, width and position plus the class, and predicts the log of the distance, so that being 2~m off at 10~m costs as much as 20~m off at 100~m.
+
+The catch is that KITTI was recorded from a car roof with a different lens, and we wanted the model to work on a bike. So before feeding a box to the model we divide its size and position by the focal length, which turns pixels into viewing angles and makes the features independent of the camera and the resolution. We trained two versions: a \emph{full} one that also uses where the box touches the road (the bottom edge), and a \emph{size-only} one without that cue. Section~\ref{sec:problems} explains why we ended up deploying the size-only one. KITTI has no bus or motorcycle class, so buses use the truck output and motorcycles fall back to the pinhole rule.
+
+\subsection{From distance to a warning}
+
+Raw distances jump around from frame to frame, so for each tracked vehicle we smooth them and fit a slope over the last second (two seconds beyond 25~m, where one pixel is several percent of the distance). For the slope we use a Theil--Sen estimate, the median of all pairwise slopes, so that a single bad box cannot flip the result. Speeds above 35~m/s ($\approx$125~km/h relative) are thrown out as tracking glitches.
+
+Our risk rule is based on motion. A vehicle counts as approaching if it closes faster than 1~m/s, and it has to keep approaching for 0.5~s before it can raise the risk. It is \textbf{high} risk if it would reach the rider in under 3~s or is closer than 6~m, \textbf{medium} under 6~s or closer than 15~m, and low otherwise. Not every box is allowed to update the speed estimate: we skip boxes touching the frame edge, boxes shorter than 20~px, and boxes that are too narrow for their class. Section~\ref{sec:problems} tells the story behind those checks. A single image has no motion, so for images the risk comes from distance alone.
+
+\subsection{Plates, OCR and incident records}
+
+Reading plates is only worth trying for vehicles that are close (within 20~m) and big enough (at least 60~px tall at 1080p), so we do it every 3rd frame for those only. We crop the vehicle from the full-resolution frame, with some padding because vehicle boxes often stop at the bumper, and run a YOLOv8n plate detector on the crop. We trained it for 30 epochs at image size 512, in about 2.2 hours. Our classical baseline looks for plate-shaped rectangles (width 2--5.5 times the height) among Canny edges. The detected plate is upscaled to 96~px height and padded before OCR. We tried EasyOCR, PaddleOCR and RapidOCR, which runs PaddleOCR's PP-OCR~\cite{ppocr} models through ONNX Runtime, and deployed RapidOCR. For UK plates we fix common mix-ups (O/0, I/1, S/5, B/8) by position, since current UK plates follow the pattern AA00AAA. Each vehicle keeps its most confident read, and once the same valid plate has been read twice we stop reading that vehicle.
+
+Colour is the largest of 3 k-means clusters over the HSV pixels in the middle of the box, mapped to a name such as ``silver'' or ``blue''. For clips, the incident recorder keeps a rolling 30~s buffer of compressed frames. Holding raw 1080p frames for that long would need about 5~GB of memory; the compressed buffer takes about 30~MB.
+
+\subsection{Implementation}
+
+The code is a Python package with one module per stage (detection, distance, warning, plates, OCR, colour, incidents) and a pipeline module that ties them together. A command-line tool processes a video, an image or a whole folder of images, and the Gradio app shows the same output in a browser. Each run writes the annotated video, a per-frame JSON log of every track, a summary and the incident folder. The per-frame log turned out to be very handy: we could replay saved tracks under different warning rules without re-running the detector, which is how we produced Fig.~\ref{fig:alarms}. All parameters live in one config object, and the values in this report are its defaults.
+
+\section{Problems We Hit and How We Adjusted}\label{sec:problems}
+
+Most of what changed between our proposal and the final system came from running the pipeline on real footage and watching it fail. Here are the main problems, roughly in the order we hit them.
+
+\textbf{1. Every distance was three times too short.} We first computed the focal length from the Varia's advertised 140$^\circ$ lens, which gives 401~px at 1080p. Cars that were clearly 20~m away showed up at 6--7~m. It turns out the camera dewarps and crops its image, so the recorded video is much narrower than 140$^\circ$. Our plan had been to calibrate with staged photos at known distances, but the radar readout gave us something better. Because estimated closing speed scales linearly with the focal length, we ran the tracker once with the spec value, paired each radar reading with the fastest-closing vision track at that moment, and scaled the focal length by the median radar-to-vision ratio (Fig.~\ref{fig:calib}). That gave 1,310~px, about a 72$^\circ$ field of view, which explains the factor of three.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/calibration.pdf}
+\caption{Calibrating the focal length from the radar. Each point is one radar reading paired with the fastest-closing vision track, computed with the lens-spec focal length. The radar is consistently about 3$\times$ faster, so we scale the focal length by the median ratio.}
+\label{fig:calib}
+\end{figure}
+
+\textbf{2. Parked cars caused most of the alarms.} Our first risk rule used distance only: anything within 6~m was high risk. On the Windsor clip, a street lined with parked cars, that produced 25 high alarms in 30~s. A parked car a few metres away is not a threat, though; a car closing at 10~m/s from 25~m is. So we switched to the motion-based rule described above. We also stopped boxes that touch the frame edge from updating the speed, because a car sliding into view gets bigger and looks like it is approaching. We added a minimum box height, because on tiny far boxes one pixel of jitter looks like a big speed change, and required the approach to last 0.5~s. With the COCO detector and pinhole distance, this brought Windsor down to one false alarm.
+
+\textbf{3. The best distance model on KITTI was the worst on the bike.} On KITTI the full model, which uses where the car meets the road, beat everything (Table~\ref{tab:dist}). On the Varia it was clearly the worst at matching the radar's closing speed. The road-contact cue depends on how high and at what angle the camera is mounted, and a seat-post light 0.75~m above the road, tilted and bouncing, is very different from KITTI's roof camera, even after we rescaled for height. The size-only model gave up a little accuracy on KITTI but transferred much better, so that is the one we deploy. The lesson for us was to always test on the target camera.
+
+\textbf{4. Parked cars came back once we switched to the learned distance.} After fine-tuning the detector and switching to the learned distance model, the parked-car alarms returned: 12 high alarms on Windsor and 19 across the three clips. Our first guess was the new detector, but the COCO detector gave the same alarms, while pinhole distance gave none. So the distance model was the cause. Fig.~\ref{fig:parked} shows what happens. When the rider passes a parked car, the car sweeps into the rear view from the edge of the frame. ByteTrack smooths each track's box shape, so during that sweep the tracked box lags behind the detection and comes out tall and narrow (red boxes, compared with the yellow detector boxes). Because the tracked box no longer touches the frame edge, our edge check let it through. The learned model had never seen a car box that narrow and guessed it was about 50~m away. As the box widened, the estimate dropped to 15~m within 0.6~s, which looks exactly like a car rushing in (Fig.~\ref{fig:partial}). The pinhole estimate, which only uses height, correctly increases.
+
+Our fix was a shape check. In KITTI, only 0.1\% of car boxes are narrower than 0.9 times their height, so we treat narrower car boxes as partial views and do not let them update the speed. We set similar limits for the other classes from the same statistics (0.6 for trucks and buses, 0.33 for bikes, which are naturally tall). Fig.~\ref{fig:alarms} shows the effect of each rule, replayed on the same saved tracks. Distance-only rules warn about almost every parked car, while motion alone and the edge/size checks still leave many high alarms. The shape check removes all of Windsor's high alarms and brings the total down from 19 to 3. Those 3 are all real vehicles that the radar also tracks.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.92\textwidth]{figures/parked_seq.jpg}
+\caption{A parked car entering the rear view on the Windsor clip as the rider passes it. Yellow: the detector's box. Red/green: the tracked box the pipeline uses, red when our box check ignores it for speed and green when it is used. The tracked box lags behind and is much narrower than the car while it sweeps in.}
+\label{fig:parked}
+\end{figure*}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/partial_view.pdf}
+\caption{Estimated distance of the car in Fig.~\ref{fig:parked}. The learned model is fooled by the narrow box and seems to show a fast approach; pinhole distance correctly increases. Shaded frames are ignored by the box check.}
+\label{fig:partial}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/alarms.pdf}
+\caption{Vehicles warned on each clip under each version of our warning rules, replayed on the same saved tracks: distance-only, motion-based, plus edge and size checks, plus the shape check (final).}
+\label{fig:alarms}
+\end{figure}
+
+\textbf{5. Data we could not get.} The BDD100K training labels would not download, the original plate dataset needed an API key, and PaddlePaddle had no build for our Python version. We switched to the public BDD100K validation set (re-split), a public mirror of a Roboflow plate set, and RapidOCR, which runs the same PaddleOCR models without PaddlePaddle. We kept a separate Python 3.11 environment just to run real PaddleOCR once for the OCR comparison.
+
+\textbf{6. Plate scores that looked too good.} The plate detector scored about 0.98 AP right away, which made us suspicious. Many images are consecutive frames from the same garage camera, so the same vehicle ends up in both train and test. Our first idea, comparing whole images with a perceptual hash, did not work, because different cars in the same garage look almost identical as whole images. Instead we compared the plates themselves: each plate is shrunk to 64$\times$32 grey, and a test image is removed if its plate correlates at least 0.8 with any training plate. That removed 520 of the 1,324 test images (39\%). We report scores on both splits.
+
+\textbf{7. OCR quirks.} EasyOCR read two-line plates bottom line first, because it sorts text boxes left to right. We now group text into lines and read top to bottom, which roughly doubled EasyOCR's exact-match rate, but it was still far behind PaddleOCR (Table~\ref{tab:plates}). Plates were also often cut off because the vehicle box ended at the bumper, so we pad the crop before searching for the plate.
+
+\textbf{8. One car, several IDs.} At night, or when glare hits the lens, ByteTrack sometimes splits one car into two tracks, which gave us duplicate incidents. Besides the longer track buffer, the incident recorder now merges tracks whose plate reads differ by at most two characters and that appear within 5~s of each other.
+
+\textbf{9. Plate reading made everything slow.} Once the fine-tuned plate detector was finding most plates, OCR ran on every close car every third frame, and the Windsor clip dropped to 1.9~fps. Stopping once a car's plate has been read the same way twice brought it back to about 7~fps without losing reads.
+
+\textbf{10. A bug in our own evaluation.} Our first baseline result said the COCO model scored 0.002 mAP on cars. The cause was that the evaluation tool followed a symbolic link we had used to share images between two copies of the test set, and so read the wrong label files. After we fixed it, the baseline scored a believable 0.567 on cars. We mention it because it would have made fine-tuning look far better than it is.
+
+\section{Results}\label{sec:results}
+
+\subsection{Detection, plates and OCR}
+
+Fine-tuning on BDD100K helps every class (Table~\ref{tab:det}), with mean mAP@0.5 going from 0.353 to 0.455. Trucks and cars gain the most. BDD's ``truck'' includes pickups and vans, which COCO labels differently, and dashcam cars are often small or partly hidden. Motorcycles and bicycles barely move, probably because there are only 280 and 592 of them in training. The validation score was still rising at epoch 15, so a longer run would likely help.
+
+\begin{table}[t]
+\caption{Vehicle detection on 3,000 held-out BDD100K images (mAP@0.5)}
+\label{tab:det}
+\centering\footnotesize
+\begin{tabular}{@{}lrccc@{}}
+\toprule
+Class & Test boxes & COCO & Fine-tuned & Gain\\
+\midrule
+car & 30,707 & 0.567 & \textbf{0.735} & +0.168\\
+truck & 1,261 & 0.308 & \textbf{0.508} & +0.200\\
+bus & 482 & 0.398 & \textbf{0.484} & +0.086\\
+motorcycle & 131 & 0.207 & \textbf{0.258} & +0.051\\
+bicycle & 318 & 0.287 & \textbf{0.289} & +0.002\\
+\midrule
+mean & & 0.353 & \textbf{0.455} & +0.102\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+For plates (Table~\ref{tab:plates}, Fig.~\ref{fig:platedet}) the trained detector finds almost everything, while the classical baseline finds about one plate in ten. Removing near-duplicate test images costs the detector only about one AP point, so its score is not mostly memorisation. The classical method does not fail because of plate shape (94\% of plates fall in its 2--5.5 width-to-height range) but because real scenes are full of other rectangles: signs, panels, lights, windows. For OCR, PaddleOCR is the most accurate and RapidOCR is close behind with the same models.
+
+\begin{table}[t]
+\caption{Plate detection (AP@0.5) and OCR}
+\label{tab:plates}
+\centering\footnotesize
+\resizebox{\linewidth}{!}{\begin{tabular}{@{}lcc@{}}
+\toprule
+Plate detector & Full test & De-duplicated test\\
+\midrule
+Classical (edges + shape) & 0.028 & 0.016\\
+YOLOv8n (ours) & \textbf{0.984} & \textbf{0.975}\\
+\midrule
+OCR engine (97 crops) & Exact match & Character accuracy\\
+\midrule
+EasyOCR (after our line-order fix) & 17.5\% & 77.3\%\\
+RapidOCR (deployed) & 91.8\% & 95.0\%\\
+PaddleOCR & \textbf{94.8\%} & \textbf{98.6\%}\\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/plate_det.jpg}
+\caption{Plate detection on de-duplicated test images. Green: ground truth; red: classical baseline; blue: our YOLOv8n. The baseline often locks onto other rectangles (a headlight, a sign, a screen).}
+\label{fig:platedet}
+\end{figure}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.85\textwidth]{figures/examples.jpg}
+\caption{Example output. (a) Staines: a car closing in behind the rider triggers the red ``closing fast'' banner. (b) Datchet at night: car \#1, whose plate was read earlier, is barely visible at 9~m but is still tracked and flagged. (c, d) Windsor: parked cars on both sides and the following car stay below high risk. The strip on the right edge shows each vehicle's distance (rider at the bottom, 60~m at the top). The Varia's status bar (date and GPS) is cropped out.}
+\label{fig:examples}
+\end{figure*}
+
+\subsection{Distance and closing speed}
+
+Table~\ref{tab:dist} puts the two sides of problem 3 next to each other. On KITTI both learned models cut the pinhole error by about two thirds, and the full model is best. Against the radar, the order flips and the size-only model is best. In daylight its closing speed is off by 1.59~m/s on average. Fig.~\ref{fig:closing} shows that it tracks the radar's rise and fall reasonably well, apart from a car early in the Staines clip that it misses. At night it is off by 4.89~m/s, and about half of the radar readings have no matching vision track at all, because the car is just two headlights. The calibration itself is based on only 70 radar readings, and the two clips disagree (the night clip alone would suggest a focal length twice as large), so more daytime footage would make it much more trustworthy.
+
+\begin{table}[t]
+\caption{Distance models on KITTI and on the bike}
+\label{tab:dist}
+\centering\footnotesize
+\setlength{\tabcolsep}{4pt}
+\resizebox{\linewidth}{!}{\begin{tabular}{@{}lccc@{}}
+\toprule
+ & KITTI error & \multicolumn{2}{c}{Closing speed vs.\ radar}\\
+Method & (relative) & Day & Night\\
+\midrule
+Pinhole & 0.180 & 1.75 m/s & 5.91 m/s\\
+Learned, full & \textbf{0.053} & 3.93 m/s & 7.22 m/s\\
+Learned, size-only (deployed) & 0.062 & \textbf{1.59 m/s} & \textbf{4.89 m/s}\\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/closing.pdf}
+\caption{Our closing speed (fastest-closing track) against the Varia radar over each clip.}
+\label{fig:closing}
+\end{figure}
+
+\subsection{The whole system on the Varia clips}
+
+Fig.~\ref{fig:examples} shows what the output looks like and Table~\ref{tab:varia} summarises the three clips. All three high alarms are real vehicles that the radar also sees. In Staines, a car closes in behind the rider. In Datchet, car \#1 peaks at 18.5~m/s closing, against the radar's 16~m/s, and its plate is read correctly even at night. The second Datchet alarm, though, overestimates a car 50~m back (about 20~m/s against the radar's 5~m/s), because its box is a pair of flickering headlights. On Windsor, the parked-car street, the remaining medium warnings are the car following the rider, one vehicle at the right edge, and three flickers of 0.1--0.2~s on vehicles 25--60~m away, which a display could easily filter out.
+
+
+\begin{table}[t]
+\caption{Final system on the Varia clips (30 s each)}
+\label{tab:varia}
+\centering\footnotesize
+\setlength{\tabcolsep}{4pt}
+\resizebox{\linewidth}{!}{\begin{tabular}{@{}lccc@{}}
+\toprule
+Clip & Warned (high / medium) & Plates exact / readable & FPS\\
+\midrule
+Staines (day) & 1 / 2 & 1 / 1 & 11.0\\
+Windsor (day) & 0 / 5 & 6 / 9 & 7.1\\
+Datchet (night) & 2 / 3 & 1 / 1 & 16.8\\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/plates_uk.jpg}
+\caption{UK plate crops saved with the Varia incidents and what our OCR read.}
+\label{fig:plates}
+\end{figure}
+
+For the UK plates in the clips (Fig.~\ref{fig:plates}), 8 of the 11 crops that we could read ourselves were read exactly. One mistake is a single character (ZLY read as ZLV). The other two are the same car with an older private plate, M700~DAJ, which our current-format fix ``corrects'' into MT00DAJ: a side effect of that design choice. Six more crops were too small or cut off for anyone to read. Speed depends on how many cars need plate reads: 7~fps on the parked-car street and 11--17~fps elsewhere. A still image takes about 0.7~s.
+
+\subsection{Limitations}
+
+We only had three test clips from one camera, and we judged detection on them by eye, without labelled boxes. The radar reports whole mph (about 0.45~m/s steps) and only for the vehicle it has locked onto. Night is clearly the weakest case: headlights alone give missed tracks and inflated speeds. The UK format fix breaks older and private plates. Partial views at the frame edge are now ignored for speed rather than handled properly, and the ByteTrack box lag behind them suggests that ranging on the raw detector boxes might be a better idea.
+
+\section{Conclusion}\label{sec:conclusion}
+
+In daylight, a single rear camera can do a good part of what a rear radar light does. It finds the vehicles behind you, estimates their closing speed to within about 1.6~m/s of the radar, warns early enough to matter, and, unlike the radar, records who it was, with a plate and a clip. Getting there was mostly about design rather than bigger models: keeping the 16:9 frame, calibrating the camera against the radar, basing risk on motion instead of distance, choosing the distance model that transfers rather than the one that wins on its benchmark, and filtering out box shapes the model had never seen. The biggest surprises for us were that parked cars, not moving traffic, caused most of the trouble, and that the root cause was a mix of tracker smoothing and a distance model working outside its training data. Next we would label vehicle boxes in bike footage for a proper detection score, collect more daytime radar clips for calibration, handle headlight-only cars at night (e.g.\ by pairing lights), and range on the raw detector boxes so that partial views can be used instead of ignored.
+
+\begin{thebibliography}{9}
+\bibitem{varia} Garmin Ltd., ``Varia RCT715 rearview radar with camera and tail light,'' product documentation, 2022.
+\bibitem{stein2003} G.~P. Stein, O.~Mano, and A.~Shashua, ``Vision-based ACC with a single camera: Bounds on range and range rate accuracy,'' in \emph{Proc. IEEE Intelligent Vehicles Symp.}, 2003, pp.~120--125.
+\bibitem{yolov8} G.~Jocher, A.~Chaurasia, and J.~Qiu, ``Ultralytics YOLOv8,'' 2023. [Online]. Available: \url{https://github.com/ultralytics/ultralytics}
+\bibitem{bytetrack} Y.~Zhang \emph{et al.}, ``ByteTrack: Multi-object tracking by associating every detection box,'' in \emph{Proc. ECCV}, 2022, pp.~1--21.
+\bibitem{ppocr} Y.~Du \emph{et al.}, ``PP-OCR: A practical ultra lightweight OCR system,'' arXiv:2009.09941, 2020.
+\bibitem{bdd100k} F.~Yu \emph{et al.}, ``BDD100K: A diverse driving dataset for heterogeneous multitask learning,'' in \emph{Proc. IEEE/CVF CVPR}, 2020, pp.~2636--2645.
+\bibitem{kitti} A.~Geiger, P.~Lenz, and R.~Urtasun, ``Are we ready for autonomous driving? The KITTI vision benchmark suite,'' in \emph{Proc. IEEE CVPR}, 2012, pp.~3354--3361.
+\bibitem{plates} Augmented Startups, ``Vehicle registration plates dataset,'' Roboflow Universe, 2022, CC BY 4.0. [Online]. Available: \url{https://universe.roboflow.com/augmented-startups/vehicle-registration-plates-trudk}
+\bibitem{coco} T.-Y. Lin \emph{et al.}, ``Microsoft COCO: Common objects in context,'' in \emph{Proc. ECCV}, 2014, pp.~740--755.
+\end{thebibliography}
+
+\section*{Team Contributions}
+\textbf{Zongwang Wang:} BDD100K data preparation; vehicle detector fine-tuning and the COCO baseline comparison; KITTI distance models (pinhole and learned); reading the radar overlay and calibrating the focal length; tracking, closing speed and the warning rules, including the parked-car fixes; evaluation on the Varia clips. Wrote the sections on detection, distance and warnings.
+
+\textbf{Deng Pan:} plate dataset preparation and de-duplication; plate detector training and the classical baseline; OCR comparison and the reading-order and UK-format fixes; colour estimation; incident recorder; command-line tool and Gradio demo; unit tests and repository documentation. Wrote the introduction and the sections on data, plates and OCR.
+
+\section*{AI Tool Disclosure}
+We used Claude to generate the code.
+
+\end{document}

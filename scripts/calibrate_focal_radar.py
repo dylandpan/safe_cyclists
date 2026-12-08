@@ -85,6 +85,7 @@ def pair(radar: list[dict], vision: list[dict], min_closing: float = 0.15):  # f
 
 
 def main():
+    """Pair radar and vision closing speeds per video, fit the scale, and write models/camera.json."""
     ap = argparse.ArgumentParser()
     ap.add_argument("videos", nargs="+")
     ap.add_argument("--weights", default=None)
@@ -100,10 +101,11 @@ def main():
         print(f"{Path(v).stem}: {len(p)} paired radar samples, {missed} radar samples with no approaching vision track")
 
     def fit(names):
+        """Median radar/vision closing-speed ratio over the given videos' pairs."""
         ratios = [rc / vc for n in names for rc, vc in data[n]["pairs"]]
         return float(np.median(ratios)) if ratios else None
 
-    report = {"f0_1080p": F0_1080, "videos": {}, "detector": det.weights}
+    report = {"f0_1080p": F0_1080, "videos": {}, "detector": Path(det.weights).name}
     names = [n for n in data if data[n]["pairs"]]
     for n in names:
         others = [m for m in names if m != n] or [n]

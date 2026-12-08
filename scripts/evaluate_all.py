@@ -16,6 +16,7 @@ COCO2OURS = {2: "car", 7: "truck", 5: "bus", 3: "motorcycle", 1: "bicycle"}
 
 
 def vehicles():
+    """mAP@0.5 per class on the BDD test split: COCO YOLOv8s vs the fine-tuned model -> outputs/vehicle_map50.csv."""
     d = ROOT / "data" / "bdd_vehicles"
     kw = dict(split="test", imgsz=640, rect=True, batch=8, plots=True, project=str(ROOT / "runs"), exist_ok=True)
     mb = YOLO(str(ROOT / "models" / "yolov8s.pt")).val(data=str(d / "bdd_test_cocoids.yaml"), name="eval_baseline_coco", **kw)
@@ -34,6 +35,7 @@ def vehicles():
 
 
 def plates():
+    """Plate AP@0.5, classical vs YOLOv8n, on the full and the de-duplicated test split."""
     m = YOLO(str(ROOT / "models" / "plate_yolov8n.pt")).val(
         data=str(ROOT / "data" / "plates" / "plates.yaml"), split="test", imgsz=512, batch=16,
         project=str(ROOT / "runs"), name="eval_plates", exist_ok=True)
@@ -47,4 +49,7 @@ def plates():
 
 
 if __name__ == "__main__":
-    {"vehicles": vehicles, "plates": plates}[sys.argv[1]]()
+    import argparse
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("what", choices=["vehicles", "plates"])
+    {"vehicles": vehicles, "plates": plates}[ap.parse_args().what]()

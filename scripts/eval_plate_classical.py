@@ -2,7 +2,8 @@
 on a YOLO-format split, plus a grid of example detections.
 
 Usage:
-  python eval_plate_classical.py --data /content/plates --split test [--yolo best.pt] --out results/
+  python scripts/eval_plate_classical.py --data data/plates --split test [--yolo models/plate_yolov8n.pt] --out outputs/plates
+(scripts/evaluate_all.py plates runs this for both the full and the de-duplicated split.)
 """
 from __future__ import annotations
 
@@ -20,6 +21,7 @@ from cyclevision.plates import classical_plates  # noqa: E402
 
 
 def load_gt(lab: Path, w: int, h: int):
+    """Ground-truth plate boxes (pixels, x1 y1 x2 y2) from a YOLO label file."""
     out = []
     if lab.exists():
         for line in lab.read_text().splitlines():
@@ -29,6 +31,7 @@ def load_gt(lab: Path, w: int, h: int):
 
 
 def main():
+    """Score the classical detector (and optionally YOLO) with AP@0.5 and save an example grid."""
     ap = argparse.ArgumentParser()
     ap.add_argument("--data", required=True)
     ap.add_argument("--split", default="test")

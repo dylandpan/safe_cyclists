@@ -1,8 +1,8 @@
 """License-plate detection on vehicle crops.
 
-Primary: YOLOv8n fine-tuned on the Roboflow license-plate dataset.
+Primary: YOLOv8n fine-tuned on a Roboflow licence-plate dataset (8,823 images; see README).
 Baseline: classical pipeline (grayscale, bilateral filter, Canny, contours
-filtered by a 2:1 to 5:1 aspect ratio).
+filtered by a 2:1 to 5.5:1 aspect ratio).
 
 Plates are searched inside the vehicle box, cropped from the full-resolution
 frame. This keeps small plates sharp, and the crops look like the close-up car
@@ -62,6 +62,10 @@ def _iou(a, b) -> float:
 
 
 class PlateDetector:
+    """Finds the best plate in a vehicle crop: YOLOv8n if weights exist, else the classical baseline.
+
+    imgsz=416 is enough because the input is already a vehicle crop, not a full frame.
+    """
     def __init__(self, weights: str | Path | None = None, conf: float = 0.35,
                  imgsz: int = 416, device: str | None = None):
         if weights is None and Path(PLATE_WEIGHTS).exists():
@@ -74,6 +78,7 @@ class PlateDetector:
 
     @property
     def method(self) -> str:
+        """'yolo' or 'classical'."""
         return "yolo" if self.model is not None else "classical"
 
     def detect(self, crop: np.ndarray):

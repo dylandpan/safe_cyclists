@@ -20,6 +20,12 @@ UK_LAYOUT = "AADDAAA"
 
 
 def clean_text(raw: str, region: str = "uk") -> str:
+    """Upper-case and strip everything but A-Z/0-9; for region 'uk', fix 7-character reads by position.
+
+    UK plates since 2001 are AA00AAA, so a digit in a letter slot (or a letter in a digit
+    slot) is swapped for its look-alike, e.g. 0->O, 1->I, 5->S, 8->B in letter slots and the
+    reverse in digit slots (TO_ALPHA / TO_DIGIT).
+    """
     s = re.sub(r"[^A-Z0-9]", "", raw.upper())
     if region == "uk" and len(s) == 7:
         fixed = []
@@ -34,6 +40,7 @@ def clean_text(raw: str, region: str = "uk") -> str:
 
 
 def is_valid_uk(s: str) -> bool:
+    """True if the string matches the current UK format AA00AAA."""
     return bool(UK_PATTERN.match(s))
 
 
@@ -113,9 +120,3 @@ class PlateReader:
             conf = min(1.0, conf + 0.1)  # small bonus for a format-valid read
         return text, conf
 
-
-def read_plate(crop: np.ndarray, _reader: list = []) -> str:
-    """Proposal API: read_plate(crop) -> text. Lazily builds one reader (RapidOCR)."""
-    if not _reader:
-        _reader.append(PlateReader())
-    return _reader[0].read(crop)[0]

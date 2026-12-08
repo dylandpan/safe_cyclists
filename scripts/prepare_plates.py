@@ -1,37 +1,42 @@
-"""Roboflow License Plate Recognition (YOLOv8 export) -> 70/15/15 re-split.
+"""Licence-plate dataset (Roboflow COCO export) -> single-class YOLO dataset, 70/15/15 split.
 
-Roboflow ships its own train/valid/test folders. Following the proposal, we
-pool them all and re-split 70/15/15 with a fixed seed. All classes are mapped
-to 0 = plate. Images are symlinked, not copied.
+Source: the Hugging Face mirror keremberke/license-plate-object-detection of a
+Roboflow plate set (CC BY 4.0, 8,823 images). Roboflow ships its own
+train/valid/test folders; following our proposal we pool all of them and
+re-split 70/15/15 with a fixed seed. Every category becomes class 0 = plate.
+Images are symlinked, not copied.
 
-Usage:  python prepare_plates.py --src /content/License-Plate-Recognition-4 --out /content/plates
+Download first:  python scripts/download_data.py plates
+Usage:           python scripts/prepare_plates.py --src data/plates_hf/raw --out data/plates
+Then run scripts/dedup_plates.py to build the de-duplicated test split.
 """
 from __future__ import annotations
 
 import argparse
+import json
 import random
 from pathlib import Path
 
-EXTS = {".jpg", ".jpeg", ".png", ".bmp"}
 
+def coco_pairs(src: Path, out: Path) -> list[tuple[Path, Path]]:
+    """Convert every */_annotations.coco.json under `src` into YOLO txt files.
 
-def coco_pairs(src: Path, out: Path) -> list:
-    """Convert every */_annotations.coco.json under src to YOLO txt files.
-    Category 0 in Roboflow COCO exports is the parent 'supercategory'; every
-    real category is mapped to class 0 = plate."""
-    import json
+    Returns (image path, label path) pairs. Category 0 in Roboflow COCO exports is the
+    parent "supercategory"; every real category is mapped to class 0 = plate.
+    """
     pairs = []
     lab_dir = out / "_coco_labels"
+    lab_dir.mkdir(parents=True, exist_ok=True)
     for ann in sorted(src.rglob("_annotations.coco.json")):
         d = json.loads(ann.read_text())
         boxes = {}
         for a in d["annotations"]:
             boxes.setdefault(a["image_id"], []).append(a["bbox"])
-        lab_dir.mkdir(parents=True, exist_ok=True)
         for im in d["images"]:
             w, h = im["width"], im["height"]
             lines = [f"0 {(x + bw / 2) / w:.6f} {(y + bh / 2) / h:.6f} {bw / w:.6f} {bh / h:.6f}\n"
                      for x, y, bw, bh in boxes.get(im["id"], []) if bw > 1 and bh > 1]
+            # prefix with the source split: file names are only unique within a split
             lab = lab_dir / (ann.parent.name + "__" + Path(im["file_name"]).stem + ".txt")
             lab.write_text("".join(lines))
             pairs.append((ann.parent / im["file_name"], lab))
@@ -39,17 +44,16 @@ def coco_pairs(src: Path, out: Path) -> list:
 
 
 def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--src", required=True)
-    ap.add_argument("--out", default="/content/plates")
+    """Pool, shuffle (seeded) and split the plate images, then write plates.yaml."""
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--src", default="data/plates_hf/raw")
+    ap.add_argument("--out", default="data/plates")
     ap.add_argument("--seed", type=int, default=0)
     a = ap.parse_args()
     src, out = Path(a.src), Path(a.out)
-    pairs = coco_pairs(src, out)  # Roboflow COCO export (e.g. the Hugging Face mirror)
-    for img in ([] if pairs else src.rglob("*")):
-        if img.suffix.lower() in EXTS and img.parent.name == "images":
-            lab = img.parent.parent / "labels" / (img.stem + ".txt")
-            pairs.append((img, lab if lab.exists() else None))
+    pairs = coco_pairs(src, out)
+    if not pairs:
+        raise SystemExit(f"no _annotations.coco.json found under {src}")
     pairs.sort()
     random.Random(a.seed).shuffle(pairs)
     n = len(pairs)
@@ -62,17 +66,12 @@ def main():
             dst = out / "images" / split / img.name
             if not dst.exists():
                 dst.symlink_to(img.resolve())
-            lines = []
-            if lab is not None:
-                for line in lab.read_text().splitlines():
-                    v = line.split()
-                    if len(v) == 5:  # boxes only (skip polygons)
-                        lines.append("0 " + " ".join(v[1:]) + "\n")
-            nb += len(lines)
-            (out / "labels" / split / (img.stem + ".txt")).write_text("".join(lines))
+            text = lab.read_text()
+            nb += text.count("\n")
+            (out / "labels" / split / (img.stem + ".txt")).write_text(text)
         print(f"{split}: {hi - lo} images, {nb} plates")
     (out / "plates.yaml").write_text(
-        f"path: {out}\ntrain: images/train\nval: images/val\ntest: images/test\nnames:\n  0: plate\n")
+        f"path: {out.resolve()}\ntrain: images/train\nval: images/val\ntest: images/test\nnames:\n  0: plate\n")
     print("wrote", out / "plates.yaml")
 
 

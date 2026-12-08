@@ -47,7 +47,8 @@ class Camera:
     The Varia RCT715 lens is reported at about 140 degrees (diagonal). A wide lens is
     not a true pinhole, so this is approximate. It is best near the image
     centre, which is where following traffic usually is. Override `focal_px`
-    after calibrating with scripts/calibrate_focal.py.
+    after calibrating with scripts/calibrate_focal_radar.py
+    (the pipeline does this automatically from models/camera.json).
     """
 
     width: int = 1920
@@ -64,10 +65,12 @@ class Camera:
 
     @property
     def cx(self) -> float:
+        """Principal point x (image centre)."""
         return self.width / 2
 
     @property
     def cy(self) -> float:
+        """Principal point y, placed on the measured horizon row rather than the image centre."""
         return self.height * self.horizon_frac
 
     def scaled(self, width: int, height: int) -> "Camera":
@@ -86,6 +89,7 @@ def load_calibration() -> dict:
 
 
 def distance_band(d: float | None) -> str:
+    """Map a distance in metres to 'near' (< 15 m), 'mid' (< 40 m), 'far', or 'unknown'."""
     if d is None:
         return "unknown"
     if d < NEAR_M:

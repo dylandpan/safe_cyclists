@@ -24,3 +24,11 @@ outputs/*
 # Weights: keep the trained models, not the stock COCO ones (ultralytics re-downloads those)
 models/yolov8n.pt
 models/yolov8s.pt
+
+# internal status notes
+PROGRESS.md
+
+# keep only the summary of each final run
+!outputs/final_*/
+outputs/final_*/*
+!outputs/final_*/summary.json

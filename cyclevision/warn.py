@@ -21,6 +21,7 @@ MAX_CLOSING_MPS = 35.0  # ~125 km/h relative; above this it's a tracking glitch
 
 @dataclass
 class TrackState:
+    """Warning-model output for one vehicle at one time step."""
     distance: float  # smoothed distance (m)
     closing_mps: float | None  # +ve = approaching the rider
     ttp_s: float | None  # time to pass (s)
@@ -56,6 +57,12 @@ def theil_sen_slope(ts: np.ndarray, ds: np.ndarray) -> float:
 
 
 class WarningModel:
+    """Turns per-track distance samples into closing speed, time-to-pass and risk.
+
+    Per track: distances are smoothed with an EMA in log space (`ema` = weight of the new
+    sample); closing speed is the negative Theil-Sen slope over the last `window_s` seconds
+    (doubled beyond 25 m); and an approach must last `persist_s` seconds before it raises the risk.
+    """
     def __init__(self, window_s: float = WINDOW_S, ema: float = 0.4, persist_s: float = PERSIST_S):
         self.window_s = window_s
         self.ema = ema

@@ -31,6 +31,7 @@ RISK_ORDER = {"low": 0, "medium": 1, "high": 2}
 
 @dataclass
 class VehicleEvidence:
+    """Everything gathered about one tracked vehicle across frames; becomes one incident record."""
     track_id: int
     first_t: float
     last_t: float = 0.0
@@ -52,14 +53,22 @@ class VehicleEvidence:
 
     @property
     def cls(self) -> str:
+        """Majority-vote class over all frames."""
         return self.cls_votes.most_common(1)[0][0] if self.cls_votes else "unknown"
 
     @property
     def color(self) -> str:
+        """Majority-vote colour over all colour samples."""
         return self.color_votes.most_common(1)[0][0] if self.color_votes else "unknown"
 
 
 class IncidentRecorder:
+    """Collects per-vehicle evidence during a video and writes incident records at the end.
+
+    A vehicle is flagged if it reached `trigger_risk` (default HIGH) or, with
+    `save_plate_reads`, if its plate was read. Tracks seen in fewer than `min_obs` frames are
+    ignored, which drops one-off false detections.
+    """
     def __init__(self, out_dir: str | Path, fps: float, buffer_s: float = 30.0,
                  pre_s: float = 5.0, post_s: float = 3.0, buffer_width: int = 960,
                  trigger_risk: str = "high", save_plate_reads: bool = True,
@@ -81,6 +90,7 @@ class IncidentRecorder:
 
     # ---------- frame buffer ----------
     def push_frame(self, t: float, frame: np.ndarray):
+        """Add an annotated frame to the rolling buffer and write any clip whose post-trigger window has passed."""
         h, w = frame.shape[:2]
         if w > self.buffer_width:
             frame = cv2.resize(frame, (self.buffer_width, int(h * self.buffer_width / w)))
@@ -110,6 +120,11 @@ class IncidentRecorder:
     def update(self, t: float, track_id: int, cls: str, distance: float, closing: float | None,
                ttp: float | None, risk: str, frame: np.ndarray, box, color: str | None = None,
                plate: tuple[str, float, float, np.ndarray] | None = None):
+        """Fold one frame's measurements for `track_id` into its evidence and return the updated record.
+
+        `plate` is (text, confidence, sharpness, crop) from the plate reader, or None if no plate
+        search ran this frame.
+        """
         v = self.vehicles.get(track_id)
         if v is None:
             v = self.vehicles[track_id] = VehicleEvidence(track_id, first_t=t)
@@ -145,6 +160,7 @@ class IncidentRecorder:
         return v
 
     def is_flagged(self, v: VehicleEvidence) -> bool:
+        """True if the vehicle should be written out as an incident."""
         if v.n_obs < self.min_obs:
             return False
         return v.trigger_t is not None or (self.save_plate_reads and bool(v.plate_text))
@@ -195,6 +211,10 @@ class IncidentRecorder:
 
     # ---------- output ----------
     def finalize(self) -> list[dict]:
+        """Flush pending clips, merge split tracks, and write <id>.json, images and incidents.json.
+
+        Returns the list of incident records.
+        """
         for tid, tt in self.pending_clips:
             self._write_clip(tid, tt)
         self.pending_clips = []

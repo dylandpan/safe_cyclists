@@ -27,12 +27,18 @@ SIZE_ONLY_DROP = 3  # column index of the ground-contact feature
 
 
 def pinhole_distance(box, cls: str, cam: Camera) -> float:
+    """Pinhole baseline: d = f * H_class / h_box, with H_class the average class height (config.CLASS_HEIGHT_M)."""
     h = max(box[3] - box[1], 1.0)
     return float(cam.focal_px * CLASS_HEIGHT_M.get(cls, 1.5) / h)
 
 
 def make_features(boxes: np.ndarray, classes: list[str], focal: float, cx: float, cy: float,
                   cam_height_m: float) -> np.ndarray:
+    """Focal-normalised regressor features for each box: [h/f, w/f, (xc-cx)/f, ground angle, class one-hot].
+
+    The ground angle (y_bottom - cy)/f is rescaled by KITTI_CAM_HEIGHT_M / cam_height_m so that a
+    car at the same distance gives the same value on a 1.65 m roof camera and a 0.75 m bike light.
+    """
     boxes = np.asarray(boxes, dtype=float).reshape(-1, 4)
     w = boxes[:, 2] - boxes[:, 0]
     h = boxes[:, 3] - boxes[:, 1]
@@ -45,6 +51,12 @@ def make_features(boxes: np.ndarray, classes: list[str], focal: float, cx: float
 
 
 class DistanceEstimator:
+    """Per-box distance in metres: the KITTI gradient-boosted regressor where it applies, else pinhole.
+
+    The regressor covers car, truck (bus is mapped to truck) and bicycle; motorcycles and any box
+    when no model file is found use the pinhole formula. Both the full and the size-only model
+    files are accepted: the size-only one is recognised by its feature count.
+    """
     def __init__(self, cam: Camera, model_path: str | Path | None = DISTANCE_MODEL):
         self.cam = cam
         self.model = None
@@ -54,12 +66,15 @@ class DistanceEstimator:
 
     @property
     def method(self) -> str:
+        """'gbr' when a regressor is loaded, otherwise 'pinhole'."""
         return "gbr" if self.model is not None else "pinhole"
 
     def estimate(self, box, cls: str) -> float:
+        """Distance in metres for one box."""
         return self.estimate_many([box], [cls])[0]
 
     def estimate_many(self, boxes, classes: list[str]) -> list[float]:
+        """Distances in metres for a list of boxes (x1, y1, x2, y2) and their class names."""
         if len(classes) == 0:
             return []
         out = [pinhole_distance(b, c, self.cam) for b, c in zip(boxes, classes)]
@@ -76,8 +91,3 @@ class DistanceEstimator:
                 out[i] = float(d)
         return out
 
-
-def estimate_distance(box, cls: str, cam: Camera | None = None) -> float:
-    """Convenience function from the proposal: distance in metres for one box."""
-    cam = cam or Camera()
-    return DistanceEstimator(cam).estimate(box, cls)

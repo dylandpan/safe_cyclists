@@ -23,6 +23,7 @@ import numpy as np
 
 
 def plate_vectors(root: Path, split: str):
+    """For each image in a split, the first ground-truth plate as a zero-mean, unit-norm 64x32 grey vector (None if no plate)."""
     names, vecs = [], []
     for p in sorted((root / "images" / split).iterdir()):
         lines = (root / "labels" / split / (p.stem + ".txt")).read_text().split("\n")
@@ -43,6 +44,7 @@ def plate_vectors(root: Path, split: str):
 
 
 def main():
+    """Flag test images whose plate matches a training plate (NCC >= thr) and write the clean split."""
     ap = argparse.ArgumentParser()
     ap.add_argument("--data", default="data/plates")
     ap.add_argument("--out", default="data/plates_clean")

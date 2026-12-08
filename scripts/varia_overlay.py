@@ -1,7 +1,7 @@
 """Read the Garmin Varia speed overlay (rider speed + radar vehicle speed).
 
 The RCT715 burns a status bar into the bottom of each frame, for example:
-    GARMIN 30/11/2025 16:46:29 51.48369 -0.57723 [bike] 10 MPH [car] 21 MPH
+    GARMIN <date> <time> <lat> <lon> [bike] 10 MPH [car] 21 MPH
 The car value appears only while the radar is tracking a vehicle. We take it
 as that vehicle's ground speed, so the radar closing speed is car - bike.
 This gives us radar ground truth for the vision-only closing-speed estimate.
@@ -24,6 +24,7 @@ PAT = re.compile(r"(\d{1,2})\s*MPH")
 
 
 def read_overlay(video: str, every: int = 10, reader=None) -> list[dict]:
+    """OCR the bottom strip of every `every`-th frame; return rider speed, radar vehicle speed and closing speed per sample."""
     import easyocr
     reader = reader or easyocr.Reader(["en"], verbose=False)
     cap = cv2.VideoCapture(video)
@@ -51,6 +52,7 @@ def read_overlay(video: str, every: int = 10, reader=None) -> list[dict]:
 
 
 def load_csv(path) -> list[dict]:
+    """Load a cached *_overlay.csv as a list of dicts (empty speeds become None)."""
     out = []
     with open(path) as f:
         for r in csv.DictReader(f):

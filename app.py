@@ -1,7 +1,8 @@
 """Gradio demo: upload a rear-camera video (or image), process it, then show the result.
 
   python app.py            # local, http://127.0.0.1:7860
-  python app.py --share    # public link (e.g. when running on Colab)
+  python app.py --share    # public link
+  python app.py --device mps   # pick the device (cpu, 0, mps)
 """
 from __future__ import annotations
 
@@ -21,10 +22,14 @@ EXAMPLES = sorted(str(p) for p in (ROOT / "data" / "varia").glob("*.mp4"))
 _PIPE: dict[str, Pipeline] = {}
 
 
+DEVICE: str | None = None  # set from --device
+
+
 def get_pipe(ocr: str) -> Pipeline:
+    """Return a cached Pipeline for this OCR engine (only one is kept loaded, to fit a small GPU)."""
     if ocr not in _PIPE:
         _PIPE.clear()  # keep only one loaded on a small GPU
-        _PIPE[ocr] = Pipeline(PipelineConfig(ocr_engine=ocr))
+        _PIPE[ocr] = Pipeline(PipelineConfig(ocr_engine=ocr, device=DEVICE))
     return _PIPE[ocr]
 
 
@@ -33,6 +38,7 @@ INC_COLS = ["track_id", "class", "color", "plate_text", "min_distance_m", "dista
 
 
 def run_video(video, stride, max_seconds, ocr, progress=gr.Progress()):
+    """Gradio callback: process an uploaded video; return the annotated video, summary, incident table, evidence gallery and files."""
     if not video:
         raise gr.Error("Upload a video first")
     pipe = get_pipe(ocr)
@@ -60,6 +66,7 @@ def run_video(video, stride, max_seconds, ocr, progress=gr.Progress()):
 
 
 def run_image(img, ocr):
+    """Gradio callback: process one uploaded image; return the annotated image, detections table and timing."""
     if img is None:
         raise gr.Error("Upload an image first")
     pipe = get_pipe(ocr)
@@ -70,6 +77,7 @@ def run_image(img, ocr):
 
 
 def build() -> gr.Blocks:
+    """Build the two-tab (video / image) Gradio interface."""
     with gr.Blocks(title="Vision-only rear safety light") as demo:
         gr.Markdown("## Vision-only rear safety light\nVehicle detection, distance, closing speed and risk, "
                     "plus plate capture, from a rear bike camera (16:9 Varia-style footage).")
@@ -107,5 +115,7 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--share", action="store_true")
     ap.add_argument("--port", type=int, default=7860)
+    ap.add_argument("--device", default=None, help="e.g. 0, cpu, mps (default: auto)")
     a = ap.parse_args()
+    DEVICE = a.device
     build().queue().launch(share=a.share, server_port=a.port)

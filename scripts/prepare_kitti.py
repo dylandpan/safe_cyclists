@@ -25,6 +25,7 @@ CLASS_MAP = {"Car": "car", "Van": "car", "Truck": "truck", "Cyclist": "bicycle"}
 
 
 def read_calib(p: Path):
+    """Focal length and principal point (fx, cx, cy) of the left colour camera (P2) from a KITTI calib file."""
     for line in p.read_text().splitlines():
         if line.startswith("P2:"):
             P = np.array([float(v) for v in line.split()[1:]]).reshape(3, 4)
@@ -33,6 +34,7 @@ def read_calib(p: Path):
 
 
 def main():
+    """Convert KITTI labels to one CSV row per box with distance and a seeded 70/15/15 image split."""
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", default="data/kitti")
     ap.add_argument("--out", default="data/kitti_distance.csv")

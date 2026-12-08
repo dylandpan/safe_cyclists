@@ -5,6 +5,7 @@ import numpy as np
 
 
 def iou(a, b) -> float:
+    """Intersection over union of two (x1, y1, x2, y2) boxes."""
     x1, y1 = max(a[0], b[0]), max(a[1], b[1])
     x2, y2 = min(a[2], b[2]), min(a[3], b[3])
     inter = max(0.0, x2 - x1) * max(0.0, y2 - y1)
@@ -47,6 +48,7 @@ def average_precision(preds: dict, gts: dict, iou_thr: float = 0.5) -> dict:
 
 
 def levenshtein(a: str, b: str) -> int:
+    """Edit distance (insertions, deletions, substitutions) between two strings."""
     prev = list(range(len(b) + 1))
     for i, ca in enumerate(a, 1):
         cur = [i]
@@ -57,6 +59,7 @@ def levenshtein(a: str, b: str) -> int:
 
 
 def ocr_scores(pred: list[str], gt: list[str]) -> dict:
+    """Exact-match rate and mean character accuracy (1 - edit distance / length of truth, floored at 0)."""
     exact = np.mean([p == g for p, g in zip(pred, gt)]) if gt else 0.0
     char = np.mean([1 - levenshtein(p, g) / max(len(g), 1) for p, g in zip(pred, gt)]) if gt else 0.0
     return {"exact_match": float(exact), "char_accuracy": float(max(char, 0.0)), "n": len(gt)}

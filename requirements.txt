@@ -1,19 +1,24 @@
-# Local: install torch first for your GPU, e.g.
-#   pip install torch torchvision --index-url https://download.pytorch.org/whl/cu126
-# (cu126 still supports Pascal GPUs such as the Quadro P1000)
-torch>=2.4
-torchvision
-ultralytics>=8.3
-lap
-rapidocr          # PaddleOCR models via ONNX Runtime (default OCR)
-onnxruntime
-easyocr>=1.7      # comparison engine
-scikit-learn
-joblib
-pandas
-matplotlib
-opencv-python
-imageio-ffmpeg
-gradio>=5
-pytest
-# optional, for the OCR comparison (Colab): paddlepaddle==2.6.2 paddleocr==2.8.1
+# Exact versions used for every result in the report (Python 3.14.4, Linux, CUDA 12.6).
+# Install PyTorch first for your platform, then:  pip install -r requirements.txt
+#   NVIDIA (CUDA 12.6, also supports older Pascal GPUs):
+#     pip install torch==2.14.1 torchvision==0.29.1 --index-url https://download.pytorch.org/whl/cu126
+#   Mac / CPU:  pip install torch==2.14.1 torchvision==0.29.1      (see SETUP_MAC.md)
+torch==2.14.1
+torchvision==0.29.1
+ultralytics==8.4.216      # YOLOv8 training/inference + ByteTrack
+lap==0.5.14               # assignment solver used by ByteTrack
+rapidocr==3.10.0          # PaddleOCR models via ONNX Runtime (default OCR)
+onnxruntime==1.32.0
+easyocr==1.7.2            # OCR comparison engine
+scikit-learn==1.9.1       # must match: the distance models in models/ are scikit-learn pickles
+joblib==1.6.0
+numpy==2.5.4
+pandas==3.1.1
+matplotlib==3.11.2
+opencv-python==5.1.0.95
+imageio-ffmpeg==0.8.1     # browser-playable H.264 output
+gradio==6.32.0            # demo app
+huggingface_hub==2.4.0    # scripts/download_data.py
+pytest==9.2.0
+# Optional, only to re-run the PaddleOCR row of the OCR comparison (needs Python 3.11):
+#   paddlepaddle==2.6.2 paddleocr==2.8.1 "numpy<2" "opencv-python-headless<4.11" "setuptools<70"

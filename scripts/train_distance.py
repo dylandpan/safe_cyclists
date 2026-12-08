@@ -23,6 +23,7 @@ BINS = [(0, 20), (20, 50), (50, 1000)]
 
 
 def features(df: pd.DataFrame) -> np.ndarray:
+    """Regressor features for a KITTI dataframe (same function as at inference, KITTI camera height)."""
     out = []
     for (f, cx, cy), g in df.groupby(["f", "cx", "cy"], sort=False):
         X = make_features(g[["x1", "y1", "x2", "y2"]].values, list(g["cls"]), f, cx, cy, KITTI_CAM_HEIGHT_M)
@@ -31,11 +32,13 @@ def features(df: pd.DataFrame) -> np.ndarray:
 
 
 def pinhole(df: pd.DataFrame) -> np.ndarray:
+    """Pinhole distance for every row of a KITTI dataframe."""
     H = df["cls"].map(CLASS_HEIGHT_M).values
     return df["f"].values * H / (df["y2"] - df["y1"]).values
 
 
 def table(df, preds: dict) -> pd.DataFrame:
+    """Mean absolute relative error per distance bin (0-20, 20-50, 50+ m and all) for each method."""
     rows = []
     for name, p in preds.items():
         are = np.abs(p - df["dist"].values) / df["dist"].values
@@ -50,6 +53,7 @@ def table(df, preds: dict) -> pd.DataFrame:
 
 
 def main():
+    """Train the full and size-only regressors, compare them with pinhole on the test split, and save models + table."""
     ap = argparse.ArgumentParser()
     ap.add_argument("--csv", default="data/kitti_distance.csv")
     a = ap.parse_args()
