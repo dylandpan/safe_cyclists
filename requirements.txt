@@ -1,0 +1,19 @@
+# Local: install torch first for your GPU, e.g.
+#   pip install torch torchvision --index-url https://download.pytorch.org/whl/cu126
+# (cu126 still supports Pascal GPUs such as the Quadro P1000)
+torch>=2.4
+torchvision
+ultralytics>=8.3
+lap
+rapidocr          # PaddleOCR models via ONNX Runtime (default OCR)
+onnxruntime
+easyocr>=1.7      # comparison engine
+scikit-learn
+joblib
+pandas
+matplotlib
+opencv-python
+imageio-ffmpeg
+gradio>=5
+pytest
+# optional, for the OCR comparison (Colab): paddlepaddle==2.6.2 paddleocr==2.8.1

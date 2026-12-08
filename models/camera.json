@@ -1,0 +1,9 @@
+{
+  "focal_px_1080p": 1310.1691404211592,
+  "horizon_frac": 0.43,
+  "source": "radar closing-speed calibration",
+  "videos": [
+    "datchet_1080p",
+    "staines_1080p"
+  ]
+}

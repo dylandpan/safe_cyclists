@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+outputs/
+data/
+*.pt
+*.joblib
+!models/camera.json
+.pytest_cache/
+.venv-paddle/
+runs/
+scratch_abl/
+logs/
+.claude/
