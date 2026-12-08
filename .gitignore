@@ -32,3 +32,4 @@ PROGRESS.md
 !outputs/final_*/
 outputs/final_*/*
 !outputs/final_*/summary.json
+progress_update/
