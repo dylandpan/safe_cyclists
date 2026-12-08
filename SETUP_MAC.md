@@ -1,13 +1,14 @@
 # Running CycleVision on a Mac
 
-Everything you need is in this folder: the code, the trained models in `models/`, and the three Varia test clips in `data/varia/`. You don't need to download any datasets or retrain anything.
+Everything you need is in this repository: the code, the trained models in `models/`, and the three Varia test clips in `data/varia/`. You don't need to download any datasets or retrain anything.
 
 ## 1. Set up the environment (one time)
 
 You need Python 3.12. The project was built on 3.14, but 3.12 is the safest choice for Mac wheels. If you don't have it, run `brew install python@3.12`.
 
 ```bash
-cd final_project
+git clone https://github.com/dylandpan/safe_cyclists.git
+cd safe_cyclists
 python3.12 -m venv .venv
 source .venv/bin/activate
 pip install --upgrade pip
@@ -19,6 +20,7 @@ pip install -r requirements.txt
 - **Apple Silicon (M1–M4)** works as shown above.
 - **Intel Macs:** current PyTorch no longer ships Intel-Mac wheels. Use `pip install "torch==2.2.2" "torchvision==0.17.2"` and `pip install "numpy<2"`, then edit `torch>=2.4` to `torch` in `requirements.txt` before installing it.
 - The first run downloads the RapidOCR models automatically, a few MB.
+- **To match the reported numbers exactly,** install `requirements-lock.txt` instead of `requirements.txt`. It pins the versions the results were produced with. If loading `models/distance_gbr*.joblib` warns about the scikit-learn version, install `scikit-learn==1.9.1`.
 
 To check the setup, run `python -m pytest -q`. All 18 tests should pass.
 
@@ -53,4 +55,4 @@ Each run writes these files to `--out`:
 - **"Cannot be opened because the developer cannot be verified" pop-ups:** run `xattr -dr com.apple.quarantine .` in the project folder.
 - **Results are in `README.md`:** all the numbers for the report (detector mAP, plate AP, OCR, distance, closing speed, Varia results).
 - **`PROGRESS.md`** says where the project stands and who owns which remaining task.
-- **Not included, to keep the zip small:** the training datasets (BDD100K, plates, KITTI) and the old output folders. They're only needed to retrain, and `README.md` says how to get them.
+- **Not included, to keep the repository small:** the training datasets (BDD100K, plates, KITTI) and the old output folders. They're only needed to retrain, and `README.md` says how to get them.

@@ -1,0 +1,50 @@
+{
+  "detector": "vehicle_yolov8s_bdd.pt",
+  "focal_px_1080p": 1310.1691404211592,
+  "staines_1080p": {
+    "pinhole": {
+      "n": 39,
+      "missed": 12,
+      "mae_mps": 1.7481918125889393,
+      "bias_mps": 0.5755960254622664,
+      "median_abs_mps": 0.9335278280035579
+    },
+    "gbr_full": {
+      "n": 35,
+      "missed": 16,
+      "mae_mps": 3.9257113886516954,
+      "bias_mps": 1.8460054850355725,
+      "median_abs_mps": 2.639620633209362
+    },
+    "gbr_size": {
+      "n": 41,
+      "missed": 10,
+      "mae_mps": 1.5877056604465396,
+      "bias_mps": 0.4181310249814589,
+      "median_abs_mps": 0.9748286740994105
+    }
+  },
+  "datchet_1080p": {
+    "pinhole": {
+      "n": 29,
+      "missed": 29,
+      "mae_mps": 5.90603490336593,
+      "bias_mps": -1.2521878422269486,
+      "median_abs_mps": 3.175088312713706
+    },
+    "gbr_full": {
+      "n": 30,
+      "missed": 28,
+      "mae_mps": 7.218766612405077,
+      "bias_mps": -1.4593980081517743,
+      "median_abs_mps": 4.1903487865797455
+    },
+    "gbr_size": {
+      "n": 31,
+      "missed": 27,
+      "mae_mps": 4.892489226853011,
+      "bias_mps": -1.3298873600607461,
+      "median_abs_mps": 2.49645542658327
+    }
+  }
+}

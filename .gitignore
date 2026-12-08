@@ -1,13 +1,26 @@
 .venv/
-__pycache__/
-outputs/
-data/
-*.pt
-*.joblib
-!models/camera.json
-.pytest_cache/
 .venv-paddle/
+__pycache__/
+.pytest_cache/
+.claude/
 runs/
 scratch_abl/
 logs/
-.claude/
+
+# Datasets stay local (see README for download steps); share only small/derived data
+data/*
+!data/varia/
+!data/ocr_eval/
+!data/kitti_distance.csv
+
+# Run outputs stay local; keep the result tables
+outputs/*
+!outputs/*.csv
+!outputs/*.json
+!outputs/*.png
+!outputs/plates/
+!outputs/plates_clean/
+
+# Weights: keep the trained models, not the stock COCO ones (ultralytics re-downloads those)
+models/yolov8n.pt
+models/yolov8s.pt

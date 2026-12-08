@@ -1,0 +1,31 @@
+{
+  "f0_1080p": 400.8963193807756,
+  "videos": {
+    "datchet_1080p": {
+      "n_pairs": 31,
+      "missed": 27,
+      "ratio_own": 6.286436674928899,
+      "calibrated_on": [
+        "staines_1080p"
+      ],
+      "mae_closing_mps_uncalibrated": 5.957063511582093,
+      "mae_closing_mps_calibrated": 10.673585320540122,
+      "mean_radar_closing_mps": 6.57516129032258
+    },
+    "staines_1080p": {
+      "n_pairs": 39,
+      "missed": 12,
+      "ratio_own": 3.048704741538517,
+      "calibrated_on": [
+        "datchet_1080p"
+      ],
+      "mae_closing_mps_uncalibrated": 3.0116435824425825,
+      "mae_closing_mps_calibrated": 6.406241012308623,
+      "mean_radar_closing_mps": 4.652051282051283
+    }
+  },
+  "detector": "/home/zongwang/Documents/5530/final_project/models/vehicle_yolov8s_bdd.pt",
+  "scale_all": 3.2680996983081467,
+  "focal_px_1080p": 1310.1691404211592,
+  "implied_hfov_deg": 72.46269023496203
+}

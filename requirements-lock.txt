@@ -1,0 +1,20 @@
+# Exact versions the reported results were produced with (Python 3.14.4, Linux, CUDA 12.6).
+# Install torch/torchvision first for your platform (see SETUP_MAC.md / requirements.txt),
+# then:  pip install -r requirements-lock.txt
+# Joblib distance models are scikit-learn pickles: load them with the same scikit-learn version.
+torch==2.14.1
+torchvision==0.29.1
+ultralytics==8.4.216
+lap==0.5.14
+rapidocr==3.10.0
+onnxruntime==1.32.0
+easyocr==1.7.2
+scikit-learn==1.9.1
+joblib==1.6.0
+numpy==2.5.4
+pandas==3.1.1
+matplotlib==3.11.2
+opencv-python==5.1.0.95
+imageio-ffmpeg==0.8.1
+gradio==6.32.0
+pytest==9.2.0
