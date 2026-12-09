@@ -315,7 +315,15 @@ For the UK plates in the clips (Fig.~\ref{fig:plates}), 8 of the 11 crops that w
 
 \subsection{Limitations}
 
-We only had three test clips from one camera, and we judged detection on them by eye, without labelled boxes. The radar reports whole mph (about 0.45~m/s steps) and only for the vehicle it has locked onto. Night is clearly the weakest case: headlights alone give missed tracks and inflated speeds. The UK format fix breaks older and private plates. Partial views at the frame edge are now ignored for speed rather than handled properly, and the ByteTrack box lag behind them suggests that ranging on the raw detector boxes might be a better idea.
+\textbf{Evaluation.} We only had three 30~s test clips from one camera, and we judged detection on them by eye, without labelled boxes. The radar reports whole mph (about 0.45~m/s steps) and only for the one vehicle it has locked onto, and the focal-length calibration rests on 70 radar readings from two clips that disagree with each other. All our numbers on the bike should be read with that in mind.
+
+\textbf{Distance and warnings.} Night is clearly the weakest case: a car that is only two headlights gives missed tracks and inflated speeds (Datchet \#429). Partial views at the frame edge are now ignored for speed rather than handled properly, and the ByteTrack box lag behind them suggests that ranging on the raw detector boxes might be a better idea. The warning is also never instant: the approach has to last 0.5~s and the speed is fitted over at least 1~s, so a sudden overtake from close behind is flagged late.
+
+\textbf{Plate reading depends on video quality.} Whether a plate can be read is decided mostly by the video, not the OCR. Of the 17 plate crops saved on the Varia clips, 6 were too small, blurred or cut off for even us to read. The plate has to be close and sharp: at 720p (Windsor) a plate has fewer than half the pixels it would have at 1080p, and video compression, motion blur from the bouncing bike, and glare or darkness at night all wipe out the characters. The detector usually still finds the plate, so better footage (higher resolution and bitrate, faster shutter) would help more than a better OCR model. Separately, our UK format fix breaks older and private plates (M700~DAJ).
+
+\textbf{Colour is often wrong.} We never evaluated colour properly, and looking at the incident snapshots shows why it would not score well. Both red cars on the Windsor clip were labelled ``pink'', a silver car on the Staines clip came out ``blue'' because sky and reflections fell inside the sampled region, and dark grey, dark blue and black get mixed up. At night the label is meaningless, since it comes from headlight glare. The method simply clusters pixels from the middle of the box, so windows, reflections, background and the camera's white balance all leak in. Taking pixels from the bonnet or body panels only, or training a small colour classifier, would be the obvious fix.
+
+\textbf{Speed is not real-time yet.} The camera records at 30~fps, but we process 7--17~fps on a laptop GPU, so the system works on recorded clips rather than live on the bike. Plate reading is the main cost: with OCR on every close car the Windsor clip ran at only 1.9~fps, and even after the confirm-and-stop change the plate-heavy clip is the slowest. For live use the warning path (detection, tracking, distance) would have to run on every frame on much weaker hardware than ours, e.g.\ a phone or a small embedded board, while plate reading runs in the background only when needed. A smaller or quantised detector and processing every 2nd frame are the first things we would try.
 
 \section{Conclusion}\label{sec:conclusion}
 
@@ -336,7 +344,7 @@ In daylight, a single rear camera can do a good part of what a rear radar light 
 \section*{Team Contributions}
 \textbf{Zongwang Wang:} BDD100K data preparation; vehicle detector fine-tuning and the COCO baseline comparison; KITTI distance models (pinhole and learned); reading the radar overlay and calibrating the focal length; tracking, closing speed and the warning rules, including the parked-car fixes; evaluation on the Varia clips. Wrote the sections on detection, distance and warnings.
 
-\textbf{Deng Pan:} plate dataset preparation and de-duplication; plate detector training and the classical baseline; OCR comparison and the reading-order and UK-format fixes; colour estimation; incident recorder; command-line tool and Gradio demo; unit tests and repository documentation. Wrote the introduction and the sections on data, plates and OCR.
+\textbf{Deng Pan:} plate dataset preparation and de-duplication; plate detector training and the classical baseline; OCR comparison and the reading-order and UK-format fixes; colour estimation; incident recorder; command-line tool and Gradio demo; unit tests and repository documentation. Wrote the introduction, the sections on data, plates and OCR, and the limitations.
 
 \section*{AI Tool Disclosure}
 We used Claude to generate the code.
